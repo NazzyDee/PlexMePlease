@@ -1,6 +1,6 @@
 import { registerSW } from 'virtual:pwa-register';
 import { db, auth, messaging } from './firebase-config.js';
-import { collection, addDoc, serverTimestamp, setDoc, doc, onSnapshot, query, orderBy, deleteDoc } from 'firebase/firestore';
+import { collection, addDoc, serverTimestamp, setDoc, doc, onSnapshot, query, orderBy, deleteDoc, limit } from 'firebase/firestore';
 import { signInAnonymously } from 'firebase/auth';
 import { getToken, onMessage } from 'firebase/messaging';
 
@@ -156,7 +156,7 @@ function renderBroadcastItem(docSnap) {
             <span class="poll-badge">📊 Poll</span>
             <span class="message-title">${escapeHtml(data.title)}</span>
           </div>
-          <span class="message-time">${dateObj.toLocaleDateString()}</span>
+          <span class="message-time">${dateObj.toLocaleDateString('en-AU')}</span>
         </div>
         ${data.body ? `<div class="message-body">${escapeHtml(data.body)}</div>` : ''}
         <div class="poll-locked-options">
@@ -188,7 +188,7 @@ function renderBroadcastItem(docSnap) {
             <span class="poll-badge">📊 Poll</span>
             <span class="message-title">${escapeHtml(data.title)}</span>
           </div>
-          <span class="message-time">${dateObj.toLocaleDateString()}</span>
+          <span class="message-time">${dateObj.toLocaleDateString('en-AU')}</span>
         </div>
         ${data.body ? `<div class="message-body">${escapeHtml(data.body)}</div>` : ''}
         <form class="poll-vote-form" data-poll-id="${id}">
@@ -276,7 +276,9 @@ function renderBroadcastItem(docSnap) {
           const payload = {
             app: 'PlexMePlease',
             type: 'poll_vote',
-            status: 'unresolved',
+            // Votes need no action, so write them resolved — otherwise every
+            // vote sits in Control Room as an unresolved message to clear.
+            status: 'resolved',
             pollId: id,
             pollTitle: data.title,
             selectedOption: selectedOption,
@@ -315,7 +317,7 @@ function renderBroadcastItem(docSnap) {
     item.innerHTML = `
       <div class="message-header">
         <span class="message-title">${escapeHtml(data.title)}</span>
-        <span class="message-time">${dateObj.toLocaleDateString()}</span>
+        <span class="message-time">${dateObj.toLocaleDateString('en-AU')}</span>
       </div>
       <div class="message-body">${escapeHtml(data.body)}</div>
       ${data.actionUrl ? `
@@ -352,6 +354,105 @@ onSnapshot(q, (snapshot) => {
     messagesList.innerHTML = '<div class="loading-messages">No messages yet.</div>';
   }
 });
+
+// My Requests — the user's own past requests with their status.
+// Uses the name saved on this device, so it only ever shows your requests.
+const myRequestsList = document.getElementById('my-requests-list');
+let myRequestsUnsub = null;
+
+function requestStatusLabel(data) {
+  if (data.status === 'resolved') {
+    if (data.resolutionNotes && /already on the server/i.test(data.resolutionNotes)) {
+      return { text: 'Already on Plex', cls: 'req-status-done' };
+    }
+    return { text: 'Added to Plex', cls: 'req-status-done' };
+  }
+  if (data.bridgeChecked) {
+    return { text: "Couldn't be found — Nathan's checking it", cls: 'req-status-check' };
+  }
+  return { text: 'Pending', cls: 'req-status-pending' };
+}
+
+function renderMyRequests() {
+  if (!myRequestsList) return;
+
+  const name = (localStorage.getItem('plexMePleaseName') || '').trim();
+  if (!name) {
+    myRequestsList.innerHTML = '<div class="loading-messages">Send a request first — it will show up here with its status.</div>';
+    return;
+  }
+
+  // No composite index needed: read the latest docs and filter in the
+  // browser (the shared feedback collection is small).
+  if (myRequestsUnsub) myRequestsUnsub();
+  const rq = query(collection(db, 'feedback'), orderBy('createdAt', 'desc'), limit(100));
+  myRequestsUnsub = onSnapshot(rq, (snapshot) => {
+    const mine = [];
+    snapshot.forEach((docSnap) => {
+      const data = docSnap.data();
+      if (data.app === 'PlexMePlease' && data.type === 'feature_request' && data.user === name) {
+        mine.push(data);
+      }
+    });
+
+    if (!mine.length) {
+      myRequestsList.innerHTML = '<div class="loading-messages">No requests from you yet.</div>';
+      return;
+    }
+
+    myRequestsList.innerHTML = '';
+    mine.forEach((data) => {
+      const dateObj = data.createdAt?.toDate ? data.createdAt.toDate() : new Date();
+      const status = requestStatusLabel(data);
+      const item = document.createElement('div');
+      item.className = 'message-item';
+      item.innerHTML = `
+        <div class="message-header">
+          <span class="message-title">${escapeHtml(data.mediaTitle || 'Request')}</span>
+          <span class="message-time">${dateObj.toLocaleDateString('en-AU')}</span>
+        </div>
+        <div class="message-body">${escapeHtml((data.mediaType === 'tv' ? 'TV Show' : 'Movie') + (data.releaseYear ? ' • ' + data.releaseYear : ''))}</div>
+        <div class="req-status ${status.cls}">${escapeHtml(status.text)}</div>
+      `;
+      myRequestsList.appendChild(item);
+    });
+  }, (err) => {
+    console.error('Error loading my requests:', err);
+    myRequestsList.innerHTML = '<div class="loading-messages">Could not load your requests. Check your connection and try again.</div>';
+  });
+}
+
+// PWA install button — browsers only show their own install prompt on
+// their own schedule, so offer it explicitly when one is available.
+let deferredInstallPrompt = null;
+const installAppBtn = document.getElementById('installAppBtn');
+
+function refreshInstallButton() {
+  if (!installAppBtn) return;
+  if (window.matchMedia('(display-mode: standalone)').matches) {
+    installAppBtn.textContent = 'Installed';
+    installAppBtn.disabled = true;
+    return;
+  }
+  installAppBtn.disabled = !deferredInstallPrompt;
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  refreshInstallButton();
+});
+
+if (installAppBtn) {
+  installAppBtn.addEventListener('click', async () => {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt = null;
+    refreshInstallButton();
+  });
+}
+refreshInstallButton();
 
 // Notification Toggle Logic
 const notificationToggle = document.getElementById('notification-toggle');
@@ -401,6 +502,9 @@ if (savedName) {
   if (senderNameInput) senderNameInput.value = savedName;
 }
 
+// Load the user's own past requests (shows the empty state until a name is saved)
+renderMyRequests();
+
 // Add media items dynamic functionality
 const mediaItemsContainer = document.getElementById('media-items-container');
 const addMediaBtn = document.getElementById('addMediaBtn');
@@ -448,10 +552,10 @@ initialRemoveBtn.addEventListener('click', (e) => {
   updateMediaItemHeaders();
 });
 
-form.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA' && e.target.tagName !== 'BUTTON') {
-    e.preventDefault();
-  }
+// Keep the year field honest: cap it at the current year
+// (min 1888 is set in the markup; cloned items inherit these attributes)
+document.querySelectorAll('input[name="releaseYear"]').forEach((input) => {
+  input.max = String(new Date().getFullYear());
 });
 
 form.addEventListener('submit', async (e) => {
@@ -464,6 +568,27 @@ form.addEventListener('submit', async (e) => {
   // Get form data
   const formData = new FormData(form);
   const friendName = formData.get('friendName');
+
+  // Validate each item before sending: a title is required, and a year
+  // must be plausible (native `required` catches empty fields too, but
+  // this gives a clear message instead of a silent block).
+  const currentYear = new Date().getFullYear();
+  const itemsToCheck = mediaItemsContainer.querySelectorAll('.media-item');
+  for (const item of itemsToCheck) {
+    const title = (item.querySelector('[name="mediaTitle"]').value || '').trim();
+    const yearRaw = (item.querySelector('[name="releaseYear"]').value || '').trim();
+    if (!title) {
+      showStatus('Please enter a title for every request.', 'error');
+      return;
+    }
+    if (yearRaw) {
+      const yearNum = parseInt(yearRaw, 10);
+      if (isNaN(yearNum) || yearNum < 1888 || yearNum > currentYear) {
+        showStatus(`Please enter a year between 1888 and ${currentYear}.`, 'error');
+        return;
+      }
+    }
+  }
   
   // Save name to cache
   localStorage.setItem('plexMePleaseName', friendName);
@@ -499,7 +624,7 @@ form.addEventListener('submit', async (e) => {
 
     await Promise.all(promises);
     
-    showStatus(items.length > 1 ? 'Requests sent successfully!' : 'Request sent successfully!', 'success');
+    showStatus(items.length > 1 ? 'Requests sent successfully! Check My Requests to see when they are added.' : 'Request sent successfully! Check My Requests to see when it is added.', 'success');
     
     // Reset form, but we also want to remove extra items
     form.reset();
@@ -511,6 +636,9 @@ form.addEventListener('submit', async (e) => {
       currentItems[i].remove();
     }
     updateMediaItemHeaders();
+
+    // Refresh My Requests with the (possibly new) name
+    renderMyRequests();
     
   } catch (error) {
     console.error('Error sending request:', error);
@@ -731,12 +859,6 @@ if (messageForm) {
   const msgBtnText = msgSubmitBtn ? msgSubmitBtn.querySelector('.btn-text') : null;
   const msgLoader = msgSubmitBtn ? msgSubmitBtn.querySelector('.loader') : null;
   const messageStatus = document.getElementById('messageStatus');
-
-  messageForm.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA' && e.target.tagName !== 'BUTTON') {
-      e.preventDefault();
-    }
-  });
 
   messageForm.addEventListener('submit', async (e) => {
     e.preventDefault();

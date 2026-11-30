@@ -928,3 +928,39 @@ body {
 }
 
 
+
+/* =========================================================
+   My Requests + required markers + install button
+   ========================================================= */
+
+.required-indicator {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.req-status {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.req-status-done {
+  color: var(--success);
+}
+
+.req-status-pending {
+  color: var(--primary);
+}
+
+.req-status-check {
+  color: var(--primary);
+}
+
+.setting-row .secondary-btn {
+  margin-bottom: 0;
+  flex-shrink: 0;
+}
+
+.setting-row .secondary-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

@@ -76,6 +76,11 @@ def add_to_radarr(title, year):
                     movie = item
                     break
 
+        # Radarr lookup results carry an id when the movie is already in the library
+        if movie.get("id"):
+            print(f"[Radarr] Movie already on the server: {movie['title']} ({movie.get('year')})")
+            return "already"
+
         payload = {
             "title": movie["title"],
             "qualityProfileId": RADARR_QUALITY_PROFILE_ID,
@@ -99,6 +104,8 @@ def add_to_radarr(title, year):
             return True
         else:
             print(f"[Radarr] Error adding movie ({add_res.status_code}): {add_res.text}")
+            if "already" in add_res.text.lower():
+                return "already"
             return False
     except Exception as e:
         print(f"[Radarr] Network/API error: {e}")
@@ -118,6 +125,12 @@ def add_to_sonarr(title, year):
             return False
 
         series = res.json()[0]
+
+        # Sonarr lookup results carry an id when the series is already in the library
+        if series.get("id"):
+            print(f"[Sonarr] Series already on the server: {series['title']}")
+            return "already"
+
         payload = {
             "title": series["title"],
             "qualityProfileId": SONARR_QUALITY_PROFILE_ID,
@@ -142,6 +155,8 @@ def add_to_sonarr(title, year):
             return True
         else:
             print(f"[Sonarr] Error adding series ({add_res.status_code}): {add_res.text}")
+            if "already" in add_res.text.lower():
+                return "already"
             return False
     except Exception as e:
         print(f"[Sonarr] Network/API error: {e}")
@@ -158,6 +173,12 @@ def on_snapshot(col_snapshot, changes, read_time):
                 if data.get("type") and data.get("type") != "feature_request":
                     continue
 
+                # Already checked and found un-actionable — don't retry it forever.
+                # (Updating a doc fires a MODIFIED event, so this guard also
+                # stops the bridge re-processing its own notes.)
+                if data.get("bridgeChecked"):
+                    continue
+
                 requester = data.get("user", "Anonymous")
                 title, year, media_type = parse_request_details(data)
 
@@ -167,21 +188,36 @@ def on_snapshot(col_snapshot, changes, read_time):
                 year_str = f" ({year})" if year else ""
                 print(f"\n[Incoming Request] {title}{year_str} [{media_type}] requested by {requester}")
 
-                success = False
+                result = False
                 target_service = "Unknown"
                 if media_type == "movie":
                     target_service = "Radarr"
-                    success = add_to_radarr(title, year)
+                    result = add_to_radarr(title, year)
                 elif media_type in ["tv", "show", "series"]:
                     target_service = "Sonarr"
-                    success = add_to_sonarr(title, year)
+                    result = add_to_sonarr(title, year)
 
-                if success:
+                if result is True:
                     doc.reference.update({
                         "status": "resolved",
                         "resolutionNotes": f"Automatically dispatched to {target_service}"
                     })
                     print(f"[Success] Request marked as resolved in Firestore.")
+                elif result == "already":
+                    doc.reference.update({
+                        "status": "resolved",
+                        "resolutionNotes": "Already on the server"
+                    })
+                    print(f"[Info] Request was already on the server — marked resolved.")
+                else:
+                    # Lookup found nothing, or the add failed. Leave it
+                    # unresolved so Nathan still sees it, but mark it checked
+                    # with a note so it isn't retried on every snapshot.
+                    doc.reference.update({
+                        "bridgeChecked": True,
+                        "resolutionNotes": "Not added automatically — the title could not be found or added. Check the spelling/year."
+                    })
+                    print(f"[Attention] Request could not be added automatically — flagged for manual check.")
 
 def main():
     db = init_firebase()
