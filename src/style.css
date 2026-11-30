@@ -957,10 +957,16 @@ body {
 
 .setting-row .secondary-btn {
   margin-bottom: 0;
+  margin-top: 0;
+  width: auto;
   flex-shrink: 0;
 }
 
 .setting-row .secondary-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.year-hint {
+  color: var(--error);
 }

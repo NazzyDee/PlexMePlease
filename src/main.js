@@ -532,6 +532,7 @@ addMediaBtn.addEventListener('click', () => {
   // Clear inputs in cloned item
   newItem.querySelectorAll('input').forEach(input => input.value = '');
   newItem.querySelectorAll('select').forEach(select => select.selectedIndex = 0);
+  newItem.querySelectorAll('.year-hint').forEach(hint => hint.classList.add('hidden'));
   
   // Add remove event listener
   const removeBtn = newItem.querySelector('.remove-item-btn');
@@ -554,8 +555,25 @@ initialRemoveBtn.addEventListener('click', (e) => {
 
 // Keep the year field honest: cap it at the current year
 // (min 1888 is set in the markup; cloned items inherit these attributes)
+const thisYear = new Date().getFullYear();
 document.querySelectorAll('input[name="releaseYear"]').forEach((input) => {
-  input.max = String(new Date().getFullYear());
+  input.max = String(thisYear);
+});
+document.querySelectorAll('.year-hint').forEach((hint) => {
+  hint.textContent = `Enter a year between 1888 and ${thisYear}.`;
+});
+
+// Live year feedback: flag an out-of-range year as soon as it is typed
+// (the submit check remains the backstop)
+mediaItemsContainer.addEventListener('input', (e) => {
+  if (!e.target.matches('input[name="releaseYear"]')) return;
+  const item = e.target.closest('.media-item');
+  const hint = item ? item.querySelector('.year-hint') : null;
+  if (!hint) return;
+  const raw = (e.target.value || '').trim();
+  const yearNum = raw ? parseInt(raw, 10) : NaN;
+  const valid = !raw || (!isNaN(yearNum) && yearNum >= 1888 && yearNum <= thisYear);
+  hint.classList.toggle('hidden', valid);
 });
 
 form.addEventListener('submit', async (e) => {
