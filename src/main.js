@@ -61,6 +61,8 @@ const submitBtn = document.getElementById('submitBtn');
 const btnText = submitBtn.querySelector('.btn-text');
 const loader = submitBtn.querySelector('.loader');
 const statusMessage = document.getElementById('statusMessage');
+const requestConfirmation = document.getElementById('requestConfirmation');
+const confirmationList = document.getElementById('confirmationList');
 
 // Tab Switching Logic
 const navItems = document.querySelectorAll('.nav-item');
@@ -91,6 +93,11 @@ navItems.forEach(item => {
     switchView(targetId);
   });
 });
+
+const viewMyRequestsBtn = document.getElementById('viewMyRequestsBtn');
+if (viewMyRequestsBtn) {
+  viewMyRequestsBtn.addEventListener('click', () => switchView('view-my-requests'));
+}
 
 const quickReportBtn = document.getElementById('quickReportBtn');
 if (quickReportBtn) {
@@ -582,6 +589,7 @@ form.addEventListener('submit', async (e) => {
   // Reset status
   statusMessage.className = 'status-message hidden';
   statusMessage.textContent = '';
+  if (requestConfirmation) requestConfirmation.classList.add('hidden');
   
   // Get form data
   const formData = new FormData(form);
@@ -641,8 +649,24 @@ form.addEventListener('submit', async (e) => {
     });
 
     await Promise.all(promises);
-    
-    showStatus(items.length > 1 ? 'Requests sent successfully! Check My Requests to see when they are added.' : 'Request sent successfully! Check My Requests to see when it is added.', 'success');
+
+    // Show a proper confirmation: what was sent, with a shortcut to My Requests
+    if (requestConfirmation && confirmationList) {
+      const sentTitles = Array.from(items).map((item) => {
+        const t = (item.querySelector('[name="mediaTitle"]').value || '').trim();
+        const y = (item.querySelector('[name="releaseYear"]').value || '').trim();
+        const mt = item.querySelector('[name="mediaType"]').value;
+        return { title: t, year: y, mediaType: mt };
+      });
+      confirmationList.innerHTML = '';
+      sentTitles.forEach((sent) => {
+        const li = document.createElement('li');
+        li.textContent = `${sent.title}${sent.year ? ` (${sent.year})` : ''} — ${sent.mediaType === 'tv' ? 'TV Show' : 'Movie'}`;
+        confirmationList.appendChild(li);
+      });
+      requestConfirmation.classList.remove('hidden');
+      requestConfirmation.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
     
     // Reset form, but we also want to remove extra items
     form.reset();
