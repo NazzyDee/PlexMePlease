@@ -560,14 +560,17 @@ initialRemoveBtn.addEventListener('click', (e) => {
   updateMediaItemHeaders();
 });
 
-// Keep the year field honest: cap it at the current year
+// Keep the year field honest: cap it two years ahead so upcoming releases
+// (e.g. movies coming out next year) can be requested — Radarr can add
+// unreleased titles and grab them on release day.
 // (min 1888 is set in the markup; cloned items inherit these attributes)
 const thisYear = new Date().getFullYear();
+const maxYear = thisYear + 2;
 document.querySelectorAll('input[name="releaseYear"]').forEach((input) => {
-  input.max = String(thisYear);
+  input.max = String(maxYear);
 });
 document.querySelectorAll('.year-hint').forEach((hint) => {
-  hint.textContent = `Enter a year between 1888 and ${thisYear}.`;
+  hint.textContent = `Enter a year between 1888 and ${maxYear}.`;
 });
 
 // Live year feedback: flag an out-of-range year as soon as it is typed
@@ -579,7 +582,7 @@ mediaItemsContainer.addEventListener('input', (e) => {
   if (!hint) return;
   const raw = (e.target.value || '').trim();
   const yearNum = raw ? parseInt(raw, 10) : NaN;
-  const valid = !raw || (!isNaN(yearNum) && yearNum >= 1888 && yearNum <= thisYear);
+  const valid = !raw || (!isNaN(yearNum) && yearNum >= 1888 && yearNum <= maxYear);
   hint.classList.toggle('hidden', valid);
 });
 
@@ -598,7 +601,7 @@ form.addEventListener('submit', async (e) => {
   // Validate each item before sending: a title is required, and a year
   // must be plausible (native `required` catches empty fields too, but
   // this gives a clear message instead of a silent block).
-  const currentYear = new Date().getFullYear();
+  const maxYear = new Date().getFullYear() + 2;
   const itemsToCheck = mediaItemsContainer.querySelectorAll('.media-item');
   for (const item of itemsToCheck) {
     const title = (item.querySelector('[name="mediaTitle"]').value || '').trim();
@@ -609,8 +612,8 @@ form.addEventListener('submit', async (e) => {
     }
     if (yearRaw) {
       const yearNum = parseInt(yearRaw, 10);
-      if (isNaN(yearNum) || yearNum < 1888 || yearNum > currentYear) {
-        showStatus(`Please enter a year between 1888 and ${currentYear}.`, 'error');
+      if (isNaN(yearNum) || yearNum < 1888 || yearNum > maxYear) {
+        showStatus(`Please enter a year between 1888 and ${maxYear}.`, 'error');
         return;
       }
     }
